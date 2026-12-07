@@ -17,10 +17,7 @@ class LITProcessor:
         """
         templates = {
             'Royal Mail': ['royal_mail_lit.jpg', 'royal_mail_lit.png'],
-            'DPD': ['dpd_lit.png', 'dpd_lit.jpg'],
-            'UPS': ['ups_lit.png', 'ups_lit.jpg'],
-            'Evri': ['evri_lit.png', 'evri_lit.jpg'],
-            'DHL': ['dhl_lit.png', 'dhl_lit.jpg']
+            'Evri': ['evri_lit.png', 'evri_lit.jpg']
         }
         
         candidates = templates.get(carrier, ['default_lit.png'])

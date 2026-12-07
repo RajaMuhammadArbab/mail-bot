@@ -165,9 +165,8 @@ def alter_tracking_text_on_image(img):
         center_x = x + bw // 2
         y_pos = y
     else:
-        center_x = int(w_img * 0.63)
-        y_pos = int(h_img * 0.48)
-        bh = int(h_img * 0.03)
+        print("Tracking text box not present on label -- skipping text alter step")
+        return img
     pad_y = max(3, int(bh * 0.25))
     x1_w = max(0, min(center_x - 120, int(w_img * 0.38)))
     y1_w = max(0, y_pos - pad_y)
@@ -215,18 +214,32 @@ def _find_delivery_address_box(img, orig_img=None):
         y2 = best_bot - 3
         return x1, y1, x2, y2
 
+    from address_processor import AddressProcessor
     data = _ocr_data(img, psm=6)
     n = len(data["text"])
-    candidate_boxes = []
+    lines = {}
     for i in range(n):
         text = data["text"][i].strip()
-        if re.match(r"^[A-Z]{1,2}[0-9][A-Z0-9]?[0-9][A-Z]{2}$", text.replace(' ', '')) or re.match(r"^[A-Z]{1,2}[0-9][A-Z0-9]?\s[0-9][A-Z]{2}$", text):
-            conf_raw = data["conf"][i]
-            conf = int(conf_raw) if str(conf_raw).lstrip("-").isdigit() else 0
-            if conf > 30:
-                px = data["left"][i]
-                py = data["top"][i]
-                candidate_boxes.append((px, py, text))
+        if not text:
+            continue
+        conf_raw = data["conf"][i]
+        conf = int(conf_raw) if str(conf_raw).lstrip("-").isdigit() else 0
+        if conf <= 20:
+            continue
+        key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
+        lines.setdefault(key, []).append((data["left"][i], data["top"][i], text))
+
+    candidate_boxes = []
+    for items in lines.values():
+        items.sort(key=lambda item: item[0])
+        line_text = " ".join(item[2] for item in items).upper()
+        if any(kw in line_text for kw in ("RETURN", "SENDER", "FROM:")):
+            continue
+        if re.search(r"\b[A-Z]{1,2}[0-9][A-Z0-9]?\s?[0-9][A-Z]{2}\b", line_text):
+            for m in re.findall(r"\b([A-Z]{1,2}[0-9][A-Z0-9]?\s?[0-9][A-Z]{2})\b", line_text):
+                if AddressProcessor.is_valid_uk_postcode(m):
+                    candidate_boxes.append((items[0][0], items[0][1], m))
+                    break
 
     if not candidate_boxes:
         x1 = int(w * 0.02)
@@ -237,11 +250,11 @@ def _find_delivery_address_box(img, orig_img=None):
 
     best = sorted(candidate_boxes, key=lambda b: abs(b[1] - h * 0.60))[0]
     pc_x, pc_y, pc_text = best
-    line_h = 30
-    box_x1 = 5
-    box_y1 = max(int(h * 0.50), pc_y - line_h * 6)
-    box_x2 = w - 5
-    box_y2 = min(h, pc_y + line_h * 2)
+    line_h = max(20, int(h * 0.025))
+    box_x1 = max(5, lb_left + 4)
+    box_y1 = max(int(h * 0.45), pc_y - line_h * 6)
+    box_x2 = min(w - 5, lb_right - 4)
+    box_y2 = min(h - 5, pc_y + line_h * 2)
     return box_x1, box_y1, box_x2, box_y2
 
 def _find_horizontal_dividers(img):
@@ -270,6 +283,33 @@ def _build_address_lines(warehouse):
         lines = [name, postcode]
     return [l for l in lines if l]
 
+def _fit_wrapped_lines(draw, lines, max_w, max_h, start_font_size):
+    for size in range(start_font_size, 9, -1):
+        font = _get_font(size)
+        wrapped = []
+        for line in lines:
+            words = line.split()
+            if not words:
+                continue
+            cur = words[0]
+            for word in words[1:]:
+                trial = f"{cur} {word}"
+                bbox = draw.textbbox((0, 0), trial, font=font)
+                if (bbox[2] - bbox[0]) <= max_w:
+                    cur = trial
+                else:
+                    wrapped.append(cur)
+                    cur = word
+            wrapped.append(cur)
+
+        line_step = int(size * 1.38)
+        total_h = len(wrapped) * line_step
+        too_wide = any((draw.textbbox((0, 0), wl, font=font)[2] - draw.textbbox((0, 0), wl, font=font)[0]) > max_w for wl in wrapped)
+        if total_h <= max_h and not too_wide:
+            return font, wrapped, line_step
+
+    return _get_font(10), lines, 14
+
 def replace_delivery_address(img, warehouse, orig_img=None):
     box = _find_delivery_address_box(img, orig_img=orig_img)
     if box is None:
@@ -281,27 +321,29 @@ def replace_delivery_address(img, warehouse, orig_img=None):
     x1_safe = max(6, x1)
     x2_safe = min(w - 6, x2)
     cv2.rectangle(img, (x1_safe, y1), (x2_safe, y2), (255, 255, 255), -1)
-    font_size = max(11, int(w * 0.033))
-    font = _get_font(font_size)
-    line_step = int(font_size * 1.38)
+    start_font = max(11, int(w * 0.033))
     lines = _build_address_lines(warehouse)
     pil = _to_pil(img)
     draw = ImageDraw.Draw(pil)
     start_x = lb_left + max(8, int((lb_right - lb_left) * 0.024))
     start_y = y1 + max(8, int(box_h * 0.07))
-    for line in lines:
+    avail_w = max(40, x2_safe - start_x - 8)
+    avail_h = max(30, y2 - start_y - 6)
+    font, fitted_lines, line_step = _fit_wrapped_lines(draw, lines, avail_w, avail_h, start_font)
+    for line in fitted_lines:
         draw.text((start_x, start_y), line, fill=(0, 0, 0), font=font)
         start_y += line_step
     img = _from_pil(pil)
     return img
 
-def wipe_sender_address(img):
+def _find_sender_box(img):
     h, w = img.shape[:2]
+    dividers = _find_horizontal_dividers(img)
     data = _ocr_data(img, psm=11)
     n = len(data["text"])
     found_y = None
     found_x = None
-    sender_pattern = re.compile(r"^(from|sender)$", re.IGNORECASE)
+    sender_pattern = re.compile(r"^(from|sender|return)$", re.IGNORECASE)
     for i in range(n):
         text = data["text"][i].strip()
         if sender_pattern.match(text):
@@ -311,11 +353,20 @@ def wipe_sender_address(img):
                 found_y = data["top"][i]
                 found_x = data["left"][i]
                 break
-    if found_y is not None:
-        y1 = max(0, found_y - 5)
-        y2 = min(h, found_y + 130)
-        x1 = max(0, found_x - 5)
-        x2 = min(w, found_x + 380)
+    if found_y is None:
+        return None
+    above_div = max([d for d in dividers if d < found_y], default=4)
+    below_div = min([d for d in dividers if d > found_y + 10], default=h - 4)
+    y1 = max(above_div + 3, found_y - max(4, int(h * 0.005)))
+    y2 = min(below_div - 3, found_y + max(60, int(h * 0.12)))
+    x1 = max(6, found_x - max(4, int(w * 0.006)))
+    x2 = min(w - 6, found_x + max(150, int(w * 0.45)))
+    return x1, y1, x2, y2
+
+def wipe_sender_address(img):
+    box = _find_sender_box(img)
+    if box is not None:
+        x1, y1, x2, y2 = box
         cv2.rectangle(img, (x1, y1), (x2, y2), (255, 255, 255), -1)
     return img
 
@@ -399,9 +450,9 @@ class RoyalMailProcessor:
             orig_img = img.copy()
             
             img = alter_tracking_text_on_image(img)
-            img = replace_delivery_address(img, warehouse, orig_img=orig_img)
             img = wipe_sender_address(img)
             img = wipe_bottom_references(img)
+            img = replace_delivery_address(img, warehouse, orig_img=orig_img)
             img = update_datamatrix(img, orig_img, warehouse)
 
             h_out, w_out = img.shape[:2]
@@ -419,22 +470,50 @@ class RoyalMailProcessor:
 
     @staticmethod
     def extract_label_info(image_path):
+        from address_processor import AddressProcessor
         postcode = None
+        pc_regex = r'\b([A-Z]{1,2}[0-9][A-Z0-9]?\s?[0-9][A-Z]{2})\b'
         try:
             img = _open_image(image_path)
-            from datamatrix_processor import DataMatrixProcessor
-            decoded_obj, _, _ = DataMatrixProcessor.detect_datamatrix(img)
-            if decoded_obj:
-                payload = decoded_obj.data.decode('utf-8', errors='ignore')
-                matches = re.findall(r'([A-Z]{1,2}[0-9][A-Z0-9]?\s?[0-9][A-Z]{2})', payload)
-                if matches:
-                    postcode = matches[0]
+
+            # 1. Prefer OCR inside the delivery address box first
+            try:
+                bx1, by1, bx2, by2 = _find_delivery_address_box(img)
+                roi = img[max(0, by1):max(1, by2), max(0, bx1):max(1, bx2)]
+                roi_text = _ocr_full(roi, psm=6).upper()
+                for m in re.findall(pc_regex, roi_text):
+                    if AddressProcessor.is_valid_uk_postcode(m):
+                        postcode = AddressProcessor.format_uk_postcode(m)
+                        break
+            except Exception:
+                pass
+
+            # 2. Check DataMatrix payload (excluding return postcode after 9ZGB when delivery exists)
             if not postcode:
-                text = _ocr_full(img, psm=6)
-                matches = re.findall(r"[A-Z]{1,2}[0-9][A-Z0-9]?\s?[0-9][A-Z]{2}", text)
-                if matches:
-                    postcode = matches[0]
-        except Exception as e:
+                try:
+                    from datamatrix_processor import DataMatrixProcessor
+                    decoded_obj, _, _ = DataMatrixProcessor.detect_datamatrix(img)
+                    if decoded_obj:
+                        payload = decoded_obj.data.decode('utf-8', errors='ignore').upper()
+                        delivery_segment = payload.split('9ZGB')[0]
+                        for seg in (delivery_segment, payload):
+                            for m in re.findall(r'([A-Z]{1,2}[0-9][A-Z0-9]?\s?[0-9][A-Z]{2})', seg):
+                                if AddressProcessor.is_valid_uk_postcode(m):
+                                    postcode = AddressProcessor.format_uk_postcode(m)
+                                    break
+                            if postcode:
+                                break
+                except Exception:
+                    pass
+
+            # 3. Full image OCR fallback
+            if not postcode:
+                text = _ocr_full(img, psm=6).upper()
+                for m in re.findall(pc_regex, text):
+                    if AddressProcessor.is_valid_uk_postcode(m):
+                        postcode = AddressProcessor.format_uk_postcode(m)
+                        break
+        except Exception:
             pass
         return postcode, None
 
@@ -454,23 +533,43 @@ class RoyalMailProcessor:
         """
         try:
             img = _open_image(input_path)
-            
-            # Wipe ONLY sender address
-            img = wipe_sender_address(img)
-            
             h, w = img.shape[:2]
-            font = _get_font(max(11, int(w * 0.033)))
-            
+            lb_left, lb_right = _get_label_bounds(img)
+
+            # Detect existing sender box, or fall back to bottom return/reference area
+            sender_box = _find_sender_box(img)
+            if sender_box is not None:
+                x1, y1, x2, y2 = sender_box
+            else:
+                dividers = _find_horizontal_dividers(img)
+                bottom_divs = [d for d in dividers if int(h * 0.72) < d <= h - 2]
+                if len(bottom_divs) >= 2:
+                    gaps = [(bottom_divs[i + 1] - bottom_divs[i], bottom_divs[i], bottom_divs[i + 1]) for i in range(len(bottom_divs) - 1)]
+                    _, top_d, bot_d = max(gaps, key=lambda g: g[0])
+                    # Preserve any Royal Mail footer at the very bottom (~last 6% of image)
+                    safe_bot = min(bot_d - 4, int(h * 0.94))
+                    x1, y1, x2, y2 = lb_left + 8, top_d + 4, lb_right - 8, max(top_d + 40, safe_bot)
+                else:
+                    y_top = bottom_divs[-1] + 4 if bottom_divs else int(h * 0.80)
+                    x1, y1, x2, y2 = lb_left + 8, y_top, lb_right - 8, int(h * 0.94)
+
+            cv2.rectangle(img, (x1, y1), (x2, y2), (255, 255, 255), -1)
+
             pil = _to_pil(img)
             draw = ImageDraw.Draw(pil)
-            
-            # Put warehouse address at the top-left (where sender/return address usually goes)
-            lines = _build_address_lines(warehouse)
-            start_y = int(h * 0.05)
-            for line in lines:
-                draw.text((int(w * 0.05), start_y), line, fill=(0, 0, 0), font=font)
-                start_y += int(w * 0.045) 
-                
+
+            lines = ["RETURN TO:"] + _build_address_lines(warehouse)
+            pad = max(6, int(w * 0.015))
+            avail_w = max(40, (x2 - x1) - 2 * pad)
+            avail_h = max(30, (y2 - y1) - 2 * pad)
+            start_font = max(11, int(w * 0.026))
+            font, fitted_lines, line_step = _fit_wrapped_lines(draw, lines, avail_w, avail_h, start_font)
+
+            cur_y = y1 + pad
+            for line in fitted_lines:
+                draw.text((x1 + pad, cur_y), line, fill=(0, 0, 0), font=font)
+                cur_y += line_step
+
             img = _from_pil(pil)
             
             # Add clean border

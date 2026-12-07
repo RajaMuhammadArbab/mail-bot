@@ -12,7 +12,6 @@ from database import db
 from paypal_client import create_payment
 from address_processor import AddressProcessor
 from datamatrix_processor import DataMatrixProcessor
-from dpd_processor import DPDProcessor
 from pylibdmtx.pylibdmtx import decode as dmtx_decode
 from PIL import Image
 
@@ -54,18 +53,14 @@ async def carrier_selected(callback: types.CallbackQuery, state: FSMContext):
     carrier = callback.data.replace("carrier_", "")
     await state.update_data(carrier=carrier)
     
-    if carrier == "UPS":
-        keyboard = types.InlineKeyboardMarkup(inline_keyboard=[
-            [types.InlineKeyboardButton(text=f"FTID (£15)", callback_data=f"service_FTID_{carrier}")],
-            [types.InlineKeyboardButton(text=f"LIT (£20)", callback_data=f"service_LIT_{carrier}")]
-        ])
-    else:
-        keyboard = types.InlineKeyboardMarkup(inline_keyboard=[
-            [types.InlineKeyboardButton(text=f"FTID (£15)", callback_data=f"service_FTID_{carrier}")],
-            [types.InlineKeyboardButton(text=f"LIT (£20)", callback_data=f"service_LIT_{carrier}")],
-            [types.InlineKeyboardButton(text=f"RM RTS (£20)", callback_data=f"service_RM_RTS_{carrier}")],
-            [types.InlineKeyboardButton(text=f"Receipt (£5)", callback_data=f"service_Receipt_{carrier}")]
-        ])
+    buttons = [
+        [types.InlineKeyboardButton(text="FTID (£15)", callback_data=f"service_FTID_{carrier}")],
+        [types.InlineKeyboardButton(text="LIT (£20)", callback_data=f"service_LIT_{carrier}")],
+    ]
+    if carrier == "Royal Mail":
+        buttons.append([types.InlineKeyboardButton(text="RM RTS (£20)", callback_data=f"service_RM_RTS_{carrier}")])
+    buttons.append([types.InlineKeyboardButton(text="Receipt (£5)", callback_data=f"service_Receipt_{carrier}")])
+    keyboard = types.InlineKeyboardMarkup(inline_keyboard=buttons)
     
     await callback.message.edit_text(
         f"📦 *{carrier} Selected*\n\nSelect service:",
@@ -76,10 +71,9 @@ async def carrier_selected(callback: types.CallbackQuery, state: FSMContext):
 # ============ SERVICE SELECTED ============
 @dp.callback_query(lambda c: c.data.startswith("service_"))
 async def service_selected(callback: types.CallbackQuery, state: FSMContext):
-    data = callback.data.replace("service_", "")
-    parts = data.split("_")
-    service = parts[0]
-    carrier = "_".join(parts[1:])
+    data = callback.data.replace("service_", "", 1)
+    raw_service, carrier = data.rsplit("_", 1)
+    service = "RM RTS" if raw_service == "RM_RTS" else raw_service
     
     pricing = Config.PRICING.get("UK", {})
     service_map = {"FTID": "FTID", "LIT": "LIT", "RM RTS": "RM_RTS", "Receipt": "Receipt"}
@@ -147,19 +141,26 @@ async def handle_text(message: types.Message, state: FSMContext):
         return
             
     elif service in ['FTID', 'RM RTS']:
+        if carrier != 'Royal Mail':
+            await message.answer("⚠️ *Please upload your Evri label file (PDF or Image), not text.*", parse_mode="Markdown")
+            return
         if not postcode:
             await message.answer("⚠️ *QR String missing delivery address/postcode.*", parse_mode="Markdown")
             return
             
-        warehouse = await AddressProcessor.find_nearest_warehouse(postcode, carrier)
+        warehouse = await AddressProcessor.find_nearest_warehouse(postcode, carrier, exclude_postcodes=[postcode])
         if warehouse:
-            await message.answer(f"✅ *QR Label Generated!*\n• Tracking: `{tracking_number}`\n• New Postcode: `{warehouse['postcode']}`", parse_mode="Markdown")
-            if carrier == 'Royal Mail':
-                from template_processor import RoyalMailTemplateProcessor
-                output_path = f"downloads/ftid_qr_{tracking_number}.jpg"
-                result = RoyalMailTemplateProcessor.generate_label(tracking_number, warehouse, output_path, service)
-                if result:
-                    await message.answer_document(FSInputFile(output_path), caption="📦 Your label")
+            from template_processor import RoyalMailTemplateProcessor
+            output_path = f"downloads/ftid_qr_{tracking_number}.jpg"
+            result = RoyalMailTemplateProcessor.generate_label(tracking_number, warehouse, output_path, service)
+            if result:
+                await message.answer(
+                    f"✅ *QR Label Generated!*\n• Tracking: `{tracking_number}`\n• New Address: `{warehouse['name']}` ({warehouse['postcode']})",
+                    parse_mode="Markdown"
+                )
+                await message.answer_document(FSInputFile(output_path), caption="📦 Your label")
+            else:
+                await message.answer("⚠️ *QR Label generation failed.*", parse_mode="Markdown")
         else:
             await message.answer("⚠️ *No 3PL warehouse found in database.*", parse_mode="Markdown")
         return
@@ -195,49 +196,20 @@ async def handle_file(message: types.Message, state: FSMContext):
     output_path = f"downloads/out_{os.path.splitext(os.path.basename(file_path))[0]}.jpg"
 
     # ===== CARRIER-BASED ROUTING =====
-    if carrier == 'UPS':
-        try:
-            from ups_processor import UPSProcessor
-            raw_postcode = UPSProcessor.extract_postcode_ocr(file_path) or 'E1 6AN'
-            warehouse = await AddressProcessor.find_nearest_warehouse(raw_postcode, carrier)
-            if warehouse:
-                result = UPSProcessor.process_ups_label(file_path, warehouse, output_path)
-                if result and os.path.exists(output_path):
-                    await message.answer(f"✅ *UPS Label Processed!*", parse_mode="Markdown")
-                    await message.answer_document(FSInputFile(output_path), caption="📦 UPS label")
-                else:
-                    await message.answer("⚠️ *UPS processing failed or file not created.*")
-            else:
-                await message.answer("⚠️ *No UPS warehouse found.*")
-        except Exception as e:
-            await message.answer(f"⚠️ UPS error: {e}")
-
-    elif carrier == 'DPD':
-        try:
-            from dpd_processor import DPDProcessor
-            raw_postcode = DPDProcessor.extract_postcode_ocr(file_path) or 'E1 6AN'
-            warehouse = await AddressProcessor.find_nearest_warehouse(raw_postcode, carrier)
-            if warehouse:
-                result = DPDProcessor.process_dpd_label(file_path, warehouse, output_path)
-                if result and os.path.exists(output_path):
-                    await message.answer(f"✅ *DPD Label Processed!*", parse_mode="Markdown")
-                    await message.answer_document(FSInputFile(output_path), caption="📦 DPD label")
-                else:
-                    await message.answer("⚠️ *DPD processing failed.*")
-            else:
-                await message.answer("⚠️ *No DPD warehouse found.*")
-        except Exception as e:
-            await message.answer(f"⚠️ DPD error: {e}")
-
-    elif carrier == 'Evri':
+    if carrier == 'Evri':
         try:
             from evri_processor import EvriProcessor
-            raw_postcode = EvriProcessor.extract_postcode_ocr(file_path) or 'E1 6AN'
-            warehouse = await AddressProcessor.find_nearest_warehouse(raw_postcode, carrier)
+            raw_postcode = EvriProcessor.extract_postcode_ocr(file_path)
+            postcode = raw_postcode or 'E1 6AN'
+            exclude_pcs = [raw_postcode] if raw_postcode else None
+            warehouse = await AddressProcessor.find_nearest_warehouse(postcode, carrier, exclude_postcodes=exclude_pcs)
             if warehouse:
                 result = EvriProcessor.process_evri_label(file_path, warehouse, output_path)
                 if result and os.path.exists(output_path):
-                    await message.answer(f"✅ *Evri Label Processed!*", parse_mode="Markdown")
+                    await message.answer(
+                        f"✅ *Evri Label Processed!*\n• Detected Postcode: `{raw_postcode or 'Fallback'}`\n• New Address: `{warehouse['name']}` ({warehouse['postcode']})",
+                        parse_mode="Markdown"
+                    )
                     await message.answer_document(FSInputFile(output_path), caption="📦 Evri label")
                 else:
                     await message.answer("⚠️ *Evri processing failed.*")
@@ -245,23 +217,6 @@ async def handle_file(message: types.Message, state: FSMContext):
                 await message.answer("⚠️ *No Evri warehouse found.*")
         except Exception as e:
             await message.answer(f"⚠️ Evri error: {e}")
-
-    elif carrier == 'DHL':
-        try:
-            from dhl_processor import DHLProcessor
-            raw_postcode = DHLProcessor.extract_postcode_ocr(file_path) or 'E1 6AN'
-            warehouse = await AddressProcessor.find_nearest_warehouse(raw_postcode, carrier)
-            if warehouse:
-                result = DHLProcessor.process_dhl_label(file_path, warehouse, output_path)
-                if result and os.path.exists(output_path):
-                    await message.answer(f"✅ *DHL Label Processed!*", parse_mode="Markdown")
-                    await message.answer_document(FSInputFile(output_path), caption="📦 DHL label")
-                else:
-                    await message.answer("⚠️ *DHL processing failed.*")
-            else:
-                await message.answer("⚠️ *No DHL warehouse found.*")
-        except Exception as e:
-            await message.answer(f"⚠️ DHL error: {e}")
 
     else:
         # ===== ROYAL MAIL PIPELINE =====
@@ -275,15 +230,16 @@ async def handle_file(message: types.Message, state: FSMContext):
                 pass
 
             postcode = raw_postcode if raw_postcode else 'B1 1AA'
-            warehouse = await AddressProcessor.find_nearest_warehouse(postcode, 'Royal Mail')
+            exclude_pcs = [raw_postcode] if raw_postcode else None
+            warehouse = await AddressProcessor.find_nearest_warehouse(postcode, 'Royal Mail', exclude_postcodes=exclude_pcs)
 
             if warehouse:
                 if service == 'RM RTS':
                     result = RoyalMailProcessor.process_rts_label(file_path, warehouse, output_path)
-                    msg_text = "✅ *Royal Mail RTS Label Created!*"
+                    msg_text = f"✅ *Royal Mail RTS Label Created!*\n• New Return Address: `{warehouse['name']}` ({warehouse['postcode']})"
                 else:
                     result = RoyalMailProcessor.process_royal_mail_label(file_path, warehouse, output_path)
-                    msg_text = "✅ *Royal Mail FTID Label Created!*"
+                    msg_text = f"✅ *Royal Mail FTID Label Created!*\n• Detected Postcode: `{raw_postcode or 'Fallback'}`\n• New Address: `{warehouse['name']}` ({warehouse['postcode']})"
 
                 if result and os.path.exists(output_path):
                     await message.answer(msg_text, parse_mode="Markdown")

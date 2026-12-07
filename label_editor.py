@@ -1,14 +1,30 @@
+import os
+import re
+import shutil
 import cv2
 import numpy as np
+import pytesseract
 from PIL import Image, ImageDraw, ImageFont
-import os
+from address_processor import AddressProcessor
+
+if shutil.which("tesseract"):
+    pytesseract.pytesseract.tesseract_cmd = "tesseract"
+elif os.path.exists(r"C:\Program Files\Tesseract-OCR\tesseract.exe"):
+    pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+
+_UK_PC_RE = re.compile(r"\b([A-Z]{1,2}[0-9][A-Z0-9]?\s*[0-9][A-Z]{2})\b")
+_STOP_LINE_KEYWORDS = (
+    "EVRI", "HERMES", "PARCEL", "TRACK", "COURIER", "WEIGHT", "KG",
+    "RETURN", "SENDER", "FROM:", "DELIVERY:", "TO:", "SERVICE", "DAY",
+    "STANDARD", "NEXT DAY", "SIGNATURE", "POSTAGE",
+)
+
 
 class LabelEditor:
-    
+
     @staticmethod
     def _get_font(bold=False, size=14):
-        """Cross-platform font loader with fallback"""
-        candidates = []
+        """Cross-platform font loader with fallback."""
         if bold:
             candidates = [
                 "C:/Windows/Fonts/arialbd.ttf",
@@ -37,169 +53,201 @@ class LabelEditor:
             return ImageFont.load_default()
 
     @staticmethod
-    def replace_ups_address(image_path, new_address_data, output_path):
-        """
-        Specialized UPS address replacer matching official UPS label typography and layout:
-        - Detects real continuous outer black border lines (if present)
-        - If borderless, clears flush from x=0 to w to completely eradicate any ghost characters
-        - Preserves return address (top-left) and shipment metadata / weight (top-right) completely
-        - Preserves horizontal divider line and barcode/routing section below
-        - Formats SHIP TO block with authentic indentation and large bold City/State/Zip
-        """
-        img = cv2.imread(image_path)
-        if img is None:
-            print("❌ Error: Image not found in LabelEditor.replace_ups_address")
-            return None
-        
+    def _group_ocr_lines(gray):
+        data = pytesseract.image_to_data(
+            gray,
+            config="--oem 3 --psm 6",
+            output_type=pytesseract.Output.DICT,
+        )
+        raw_lines = {}
+        for i, raw_text in enumerate(data["text"]):
+            word = raw_text.strip()
+            if not word:
+                continue
+            conf_raw = str(data["conf"][i])
+            conf = int(conf_raw) if conf_raw.lstrip("-").isdigit() else 0
+            if conf < 20:
+                continue
+            key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
+            x1 = data["left"][i]
+            y1 = data["top"][i]
+            x2 = x1 + data["width"][i]
+            y2 = y1 + data["height"][i]
+            raw_lines.setdefault(key, []).append((x1, y1, x2, y2, word))
+
+        lines = []
+        for words in raw_lines.values():
+            words.sort(key=lambda item: item[0])
+            lines.append({
+                "x1": min(item[0] for item in words),
+                "y1": min(item[1] for item in words),
+                "x2": max(item[2] for item in words),
+                "y2": max(item[3] for item in words),
+                "text": " ".join(item[4] for item in words),
+            })
+        lines.sort(key=lambda item: item["y1"])
+        return lines
+
+    @staticmethod
+    def _find_horizontal_dividers(gray):
+        h, w = gray.shape
+        row_dark = np.sum(gray < 160, axis=1)
+        dividers = []
+        for y in range(h):
+            if row_dark[y] > w * 0.45:
+                if not dividers or y - dividers[-1] > 12:
+                    dividers.append(y)
+        return dividers
+
+    @staticmethod
+    def _find_evri_address_box(img):
+        """Locate the delivery address block on an Evri label using OCR postcode anchoring."""
         h, w = img.shape[:2]
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        lines = LabelEditor._group_ocr_lines(gray)
+        dividers = LabelEditor._find_horizontal_dividers(gray)
 
-        # 1. Detect actual continuous vertical black border lines (if any)
-        # A true border column must be at least 70% solid black (< 80) from top to bottom
-        left_border_cols = [x for x in range(int(w * 0.1)) if np.mean(gray[:, x] < 80) > 0.70]
-        x1 = (left_border_cols[-1] + 1) if left_border_cols else 0
-
-        right_border_cols = [x for x in range(w - 1, int(w * 0.90), -1) if np.mean(gray[:, x] < 80) > 0.70]
-        x2 = (right_border_cols[-1] - 1) if right_border_cols else w
-
-        # 2. Detect divider line (horizontal line at ~28% to 42% height)
-        _, thresh = cv2.threshold(gray, 128, 255, cv2.THRESH_BINARY_INV)
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (int(w * 0.4), 1))
-        lines_img = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel)
-        row_sums = np.sum(lines_img > 0, axis=1)
-        line_y_indices = np.where(row_sums > w * 0.35)[0]
-
-        divider_y = int(h * 0.353)
-        for y in line_y_indices:
-            if int(h * 0.28) <= y <= int(h * 0.42):
-                divider_y = y
+        postcode_idx = None
+        for idx, line in enumerate(lines):
+            upper = line["text"].upper()
+            if any(kw in upper for kw in ("RETURN", "SENDER", "FROM:")):
+                continue
+            for m in _UK_PC_RE.findall(upper):
+                if AddressProcessor.is_valid_uk_postcode(m):
+                    postcode_idx = idx
+                    break
+            if postcode_idx is not None:
                 break
 
-        # 3. Detect gap below return address (around 9% to 14% height)
-        top_sub = thresh[int(h * 0.02):divider_y, x1:int(w * 0.45)]
-        row_activity = np.sum(top_sub > 0, axis=1)
-        y_start = int(h * 0.115)
-        for rel_y, act in enumerate(row_activity):
-            actual_y = int(h * 0.02) + rel_y
-            if act == 0 and int(h * 0.09) <= actual_y <= int(h * 0.13):
-                y_start = actual_y
+        if postcode_idx is None:
+            # Fallback to largest middle box if dividers exist, else safe upper-mid zone
+            mid_dividers = [y for y in dividers if int(h * 0.12) < y < int(h * 0.78)]
+            if len(mid_dividers) >= 2:
+                gaps = [(mid_dividers[i + 1] - mid_dividers[i], mid_dividers[i], mid_dividers[i + 1]) for i in range(len(mid_dividers) - 1)]
+                _, top_d, bot_d = max(gaps, key=lambda g: g[0])
+                return int(w * 0.04), top_d + 4, int(w * 0.96), bot_d - 4
+            return int(w * 0.05), int(h * 0.18), int(w * 0.95), int(h * 0.38)
+
+        pc_line = lines[postcode_idx]
+        pc_h = max(12, pc_line["y2"] - pc_line["y1"])
+
+        # Find nearest enclosing horizontal dividers around the postcode line
+        above_div = max([d for d in dividers if d < pc_line["y1"]], default=4)
+        below_div = min([d for d in dividers if d > pc_line["y2"]], default=h - 4)
+
+        # Collect up to 5 contiguous address lines above the postcode
+        block_lines = [pc_line]
+        prev_line = pc_line
+        for idx in range(postcode_idx - 1, max(-1, postcode_idx - 7), -1):
+            cand = lines[idx]
+            if cand["y2"] <= above_div:
                 break
+            vert_gap = prev_line["y1"] - cand["y2"]
+            if vert_gap > pc_h * 2.2:
+                break
+            horiz_overlap = min(cand["x2"], prev_line["x2"]) - max(cand["x1"], prev_line["x1"])
+            if horiz_overlap < -int(w * 0.15):
+                continue
+            cand_up = cand["text"].upper().strip()
+            if any(kw in cand_up for kw in _STOP_LINE_KEYWORDS) and len(cand_up) <= 22:
+                break
+            block_lines.append(cand)
+            prev_line = cand
 
-        # 4. Find return address left alignment
-        top_text = np.where(gray[int(h * 0.02):int(h * 0.10), x1:int(w * 0.45)] < 128)
-        if len(top_text[1]) > 0:
-            align_x = x1 + int(np.percentile(top_text[1], 1))
-        else:
-            align_x = x1 + (int(w * 0.052) if left_border_cols else int(w * 0.02))
+        pad_x = max(8, int(w * 0.02))
+        pad_y = max(6, int(pc_h * 0.35))
+        x1 = max(6, min(l["x1"] for l in block_lines) - pad_x)
+        y1 = max(above_div + 3, min(l["y1"] for l in block_lines) - pad_y)
+        x2 = min(w - 6, max(l["x2"] for l in block_lines) + pad_x)
+        y2 = min(below_div - 3, max(l["y2"] for l in block_lines) + pad_y)
+        # Ensure enough room to print replacement cleanly
+        x2 = max(x2, min(w - 6, x1 + int(w * 0.55)))
+        y2 = max(y2, min(below_div - 3, y1 + int(h * 0.14)))
+        return x1, y1, x2, y2
 
-        # 5. Clean whiteout box covering ONLY the SHIP TO section
-        y1 = y_start + max(2, int(h * 0.005))
-        y2 = divider_y - max(2, int(h * 0.003))
+    @staticmethod
+    def _build_address_lines(new_address_data):
+        name = (new_address_data.get("name") or new_address_data.get("company_name") or "").strip()
+        raw_addr = (new_address_data.get("street") or new_address_data.get("address") or "").strip()
+        city = (new_address_data.get("city") or "").strip()
+        postcode = (new_address_data.get("postcode") or "").strip().upper()
 
-        cv2.rectangle(img, (x1, y1), (x2, y2), (255, 255, 255), -1)
-
-        # 6. Parse address components
-        name = new_address_data.get('name') or new_address_data.get('company') or new_address_data.get('company_name', '')
-        street = new_address_data.get('street', '')
-        raw_addr = new_address_data.get('address') or new_address_data.get('address1', '')
-        postcode = new_address_data.get('postcode') or new_address_data.get('zip', '')
-        city = new_address_data.get('city', '')
-        state = new_address_data.get('state', '')
-
-        if not street and raw_addr:
-            parts = [p.strip() for p in raw_addr.split(',') if p.strip()]
-            if len(parts) >= 2 and not city:
-                street = ', '.join(parts[:-1])
-                city = parts[-1]
-            else:
-                street = raw_addr
-
-        city_line_parts = []
+        parts = [p.strip() for p in raw_addr.split(",") if p.strip()]
         if city:
-            city_line_parts.append(city.upper())
-        if state:
-            city_line_parts.append(state.upper())
-        if postcode:
-            city_line_parts.append(postcode.upper())
-        city_state_zip = ' '.join(city_line_parts)
+            lines = [name, raw_addr, city, postcode]
+        elif len(parts) >= 2:
+            lines = [name, ", ".join(parts[:-1]), parts[-1], postcode]
+        elif len(parts) == 1:
+            lines = [name, parts[0], postcode]
+        else:
+            lines = [name, postcode]
+        return [l for l in lines if l]
 
-        # 7. Fonts scaled proportionally
-        font_label = LabelEditor._get_font(bold=True, size=max(12, int(w * 0.034)))
-        font_name = LabelEditor._get_font(bold=True, size=max(11, int(w * 0.030)))
-        font_street = LabelEditor._get_font(bold=True, size=max(11, int(w * 0.028)))
-        font_city = LabelEditor._get_font(bold=True, size=max(15, int(w * 0.043)))
+    @staticmethod
+    def _fit_wrapped_lines(draw, lines, max_w, max_h, start_font_size):
+        """Wrap and scale address lines so they never overflow the target box."""
+        for size in range(start_font_size, 9, -1):
+            font = LabelEditor._get_font(bold=False, size=size)
+            wrapped = []
+            for line in lines:
+                words = line.split()
+                if not words:
+                    continue
+                cur = words[0]
+                for word in words[1:]:
+                    trial = f"{cur} {word}"
+                    bbox = draw.textbbox((0, 0), trial, font=font)
+                    if (bbox[2] - bbox[0]) <= max_w:
+                        cur = trial
+                    else:
+                        wrapped.append(cur)
+                        cur = word
+                wrapped.append(cur)
 
-        img_pil = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
-        draw = ImageDraw.Draw(img_pil)
+            line_step = int(size * 1.35)
+            total_h = len(wrapped) * line_step
+            too_wide = any((draw.textbbox((0, 0), wl, font=font)[2] - draw.textbbox((0, 0), wl, font=font)[0]) > max_w for wl in wrapped)
+            if total_h <= max_h and not too_wide:
+                return font, wrapped, line_step
 
-        ship_to_x = align_x
-        ship_to_y = y1 + int(h * 0.015)
-        indent_x = align_x + max(14, int(w * 0.055))
-        line_spacing = max(12, int(h * 0.020))
-
-        # Line 1: SHIP TO:
-        draw.text((ship_to_x, ship_to_y), 'SHIP TO:', fill='black', font=font_label)
-
-        # Indented address lines
-        cur_y = ship_to_y + int(h * 0.022)
-        if name:
-            draw.text((indent_x, cur_y), name.upper(), fill='black', font=font_name)
-            cur_y += line_spacing
-
-        if street:
-            draw.text((indent_x, cur_y), street.upper(), fill='black', font=font_street)
-            cur_y += line_spacing
-
-        if city_state_zip:
-            draw.text((indent_x, cur_y + max(2, int(h * 0.003))), city_state_zip, fill='black', font=font_city)
-
-        img = cv2.cvtColor(np.array(img_pil), cv2.COLOR_RGB2BGR)
-        cv2.imwrite(output_path, img, [int(cv2.IMWRITE_JPEG_QUALITY), 100])
-        print(f"✅ UPS Address replaced with exact sample format -> {output_path}")
-        return output_path
+        font = LabelEditor._get_font(bold=False, size=10)
+        return font, lines, 14
 
     @staticmethod
     def replace_address_on_label(image_path, new_address_data, output_path):
-        """
-        Generic carrier address replacer (preserves borders and returns clean layout)
-        """
+        """Replace the delivery address cleanly inside the detected Evri address box."""
         img = cv2.imread(image_path)
         if img is None:
             print("❌ Error: Image not found in LabelEditor")
             return None
-        
+
         h, w = img.shape[:2]
-        
-        x1 = int(w * 0.08)
-        y1 = int(h * 0.08)
-        x2 = int(w * 0.92)
-        y2 = int(h * 0.28)
-        
+        x1, y1, x2, y2 = LabelEditor._find_evri_address_box(img)
+
         cv2.rectangle(img, (x1, y1), (x2, y2), (255, 255, 255), -1)
-        
+
         img_pil = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
         draw = ImageDraw.Draw(img_pil)
-        
-        font_size = max(12, int(w * 0.025)) 
-        font = LabelEditor._get_font(bold=False, size=font_size)
-            
-        name = new_address_data.get('name') or new_address_data.get('company_name', '')
-        street = new_address_data.get('street') or new_address_data.get('address', '')
-        city = new_address_data.get('city', '')
-        postcode = new_address_data.get('postcode', '')
-        
-        lines = ["SHIP TO:"]
-        if name:
-            lines.append(name.upper())
-        if street:
-            lines.append(street.upper())
-        if city or postcode:
-            lines.append(f"{city.upper()} {postcode.upper()}".strip())
-        
-        address_text = "\n".join(lines)
-        draw.multiline_text((x1 + 10, y1 + 10), address_text, fill="black", font=font, spacing=6)
-        
+
+        lines = LabelEditor._build_address_lines(new_address_data)
+        pad = max(6, int(w * 0.012))
+        avail_w = max(40, (x2 - x1) - 2 * pad)
+        avail_h = max(30, (y2 - y1) - 2 * pad)
+        start_font = max(12, int(w * 0.030))
+
+        font, fitted_lines, line_step = LabelEditor._fit_wrapped_lines(
+            draw, lines, avail_w, avail_h, start_font
+        )
+
+        cur_y = y1 + pad
+        for line in fitted_lines:
+            draw.text((x1 + pad, cur_y), line, fill="black", font=font)
+            cur_y += line_step
+
+        out_dir = os.path.dirname(output_path)
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
         img = cv2.cvtColor(np.array(img_pil), cv2.COLOR_RGB2BGR)
         cv2.imwrite(output_path, img, [int(cv2.IMWRITE_JPEG_QUALITY), 100])
-        print(f"✅ Address replaced cleanly.")
+        print(f"✅ Evri address replaced cleanly at box ({x1}, {y1}, {x2}, {y2}).")
         return output_path

@@ -134,7 +134,7 @@ class RoyalMailTemplateProcessor:
         draw = ImageDraw.Draw(pil_img)
         addr_font = _get_font(38)
 
-        if service == 'FTID' and warehouse:
+        if service in ('FTID', 'RM RTS') and warehouse:
             name = warehouse.get("name", "").strip()
             addr = warehouse.get("address", "").strip()
             postcode = warehouse.get("postcode", "").strip().upper()

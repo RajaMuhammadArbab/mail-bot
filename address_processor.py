@@ -1,3 +1,4 @@
+import re
 import random
 import geopy.distance
 from database import db
@@ -376,6 +377,144 @@ REAL_UK_WAREHOUSES = [
         'latitude': 52.2412,
         'longitude': 0.7212,
         'carrier': 'Royal Mail'
+    },
+
+    # --- Evri UK Hubs & Regional Depots ---
+    {
+        'name': 'Evri Rugby Hub',
+        'address': 'Central Park, Rugby, Warwickshire',
+        'postcode': 'CV23 0WB',
+        'latitude': 52.3932,
+        'longitude': -1.2465,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Barnsley Hub',
+        'address': 'Capitol Way, Dodworth, Barnsley',
+        'postcode': 'S75 3FG',
+        'latitude': 53.5495,
+        'longitude': -1.5318,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Warrington Hub',
+        'address': 'Omega South, Skyline Drive, Warrington',
+        'postcode': 'WA5 3TP',
+        'latitude': 53.4125,
+        'longitude': -2.6481,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Enfield Depot',
+        'address': 'Solar Way, Innova Park, Enfield',
+        'postcode': 'EN3 7XY',
+        'latitude': 51.6694,
+        'longitude': -0.0252,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Barking Depot',
+        'address': 'Thames Road, Barking, Essex',
+        'postcode': 'IG11 0HZ',
+        'latitude': 51.5256,
+        'longitude': 0.1046,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Weybridge Depot',
+        'address': 'Brooklands Industrial Park, Weybridge, Surrey',
+        'postcode': 'KT13 0YU',
+        'latitude': 51.3536,
+        'longitude': -0.4648,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Crawley Depot',
+        'address': 'Gatwick Road, Manor Royal, Crawley',
+        'postcode': 'RH10 9AX',
+        'latitude': 51.1322,
+        'longitude': -0.1811,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Wednesbury Depot',
+        'address': 'Axletree Way, Wednesbury, West Midlands',
+        'postcode': 'WS10 9QY',
+        'latitude': 52.5632,
+        'longitude': -2.0112,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Nuneaton Depot',
+        'address': 'Hemdale Business Park, Nuneaton, Warwickshire',
+        'postcode': 'CV11 6GY',
+        'latitude': 52.5210,
+        'longitude': -1.4345,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Morley Depot',
+        'address': 'Capitol Boulevard, Morley, Leeds',
+        'postcode': 'LS27 0TS',
+        'latitude': 53.7438,
+        'longitude': -1.5844,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Avonmouth Depot',
+        'address': 'Smoke Lane, Avonmouth, Bristol',
+        'postcode': 'BS11 0YA',
+        'latitude': 51.5032,
+        'longitude': -2.6908,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Southampton Depot',
+        'address': 'Nursling Industrial Estate, Southampton',
+        'postcode': 'SO16 0YU',
+        'latitude': 50.9465,
+        'longitude': -1.4712,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Peterborough Depot',
+        'address': 'Kingston Park, Flaxley Road, Peterborough',
+        'postcode': 'PE2 9FT',
+        'latitude': 52.5480,
+        'longitude': -0.2512,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Washington Depot',
+        'address': 'Turbine Business Park, Washington, Tyne and Wear',
+        'postcode': 'SR5 3NY',
+        'latitude': 54.9096,
+        'longitude': -1.4820,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Eurocentral Depot',
+        'address': 'Coddington Crescent, Eurocentral, Motherwell',
+        'postcode': 'ML1 4YF',
+        'latitude': 55.8224,
+        'longitude': -3.9632,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Bridgend Depot',
+        'address': 'Waterton Industrial Estate, Bridgend, Glamorgan',
+        'postcode': 'CF31 3PH',
+        'latitude': 51.4932,
+        'longitude': -3.5512,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Newtownabbey Depot',
+        'address': 'Mallusk Drive, Newtownabbey, Antrim',
+        'postcode': 'BT36 4GX',
+        'latitude': 54.6778,
+        'longitude': -5.9845,
+        'carrier': 'Evri'
     }
 ]
 
@@ -383,6 +522,10 @@ REAL_UK_WAREHOUSES = [
 POSTCODE_COORDS = {
     'E': (51.515, -0.055), 'EC': (51.518, -0.102), 'N': (51.553, -0.109), 'NW': (51.547, -0.178),
     'SE': (51.487, -0.062), 'SW': (51.480, -0.165), 'W': (51.513, -0.195), 'WC': (51.516, -0.122),
+    'EN': (51.652, -0.080), 'HA': (51.580, -0.340), 'IG': (51.560, 0.080), 'RM': (51.570, 0.180),
+    'SM': (51.365, -0.195), 'UB': (51.530, -0.440), 'WD': (51.656, -0.396), 'SL': (51.510, -0.595),
+    'RH': (51.160, -0.180), 'LU': (51.878, -0.420), 'CA': (54.892, -2.932), 'TQ': (50.462, -3.525),
+    'KW': (58.440, -3.095), 'HS': (58.209, -6.385), 'ZE': (60.155, -1.145),
     'B': (52.486, -1.890), 'M': (53.481, -2.242), 'LS': (53.801, -1.549), 'S': (53.383, -1.466),
     'G': (55.864, -4.252), 'EH': (55.953, -3.188), 'CF': (51.481, -3.179), 'BS': (51.454, -2.588),
     'L': (53.408, -2.991), 'NE': (54.978, -1.618), 'CV': (52.408, -1.510), 'OX': (51.752, -1.257),
@@ -405,7 +548,7 @@ POSTCODE_COORDS = {
     'PH': (56.396, -3.437), 'FK': (56.119, -3.936), 'KY': (56.202, -3.149), 'BT': (54.597, -5.930),
     'SA': (51.621, -3.943), 'LD': (52.247, -3.450), 'NP': (51.588, -3.002), 'LL': (53.142, -4.269),
     'CH': (53.190, -2.892), 'CW': (53.098, -2.444), 'WA': (53.390, -2.598), 'TF': (52.711, -2.490),
-    'RM': (51.570, 0.180), 'SS': (51.540, 0.710), 'CM': (51.730, 0.470), 'CO': (51.890, 0.900),
+    'SS': (51.540, 0.710), 'CM': (51.730, 0.470), 'CO': (51.890, 0.900),
     'IP': (52.050, 1.150), 'NR': (52.630, 1.300), 'CB': (52.200, 0.120), 'LE': (52.630, -1.130),
     'NG': (52.950, -1.150), 'DE': (52.920, -1.470), 'LN': (53.230, -0.540),
 }
@@ -414,16 +557,36 @@ POSTCODE_COORDS = {
 class AddressProcessor:
 
     @staticmethod
+    def is_valid_uk_postcode(postcode):
+        """Return True if postcode matches UK format AND has a real UK postcode area prefix."""
+        if not postcode:
+            return False
+        pc = re.sub(r'\s+', '', str(postcode).upper())
+        m = re.match(r'^([A-Z]{1,2})[0-9][A-Z0-9]?[0-9][A-Z]{2}$', pc)
+        if not m:
+            return False
+        return m.group(1) in POSTCODE_COORDS
+
+    @staticmethod
+    def format_uk_postcode(postcode):
+        """Format UK postcode with a single space before the 3-character inward code."""
+        pc = re.sub(r'[^A-Z0-9]', '', str(postcode).upper())
+        if len(pc) >= 5:
+            return f"{pc[:-3]} {pc[-3:]}"
+        return pc
+
+    @staticmethod
     def get_coordinates(postcode):
         """
-        Get approximate lat/lng from postcode using prefix lookup.
+        Get approximate lat/lng from postcode using area prefix lookup.
         Falls back to a central UK location if not found.
         """
-        postcode_upper = str(postcode).strip().upper().replace(' ', '')
-        for prefix_len in (3, 2, 1):
-            prefix = postcode_upper[:prefix_len]
-            if prefix in POSTCODE_COORDS:
-                return POSTCODE_COORDS[prefix]
+        postcode_upper = re.sub(r'[^A-Z0-9]', '', str(postcode).strip().upper())
+        m = re.match(r'^([A-Z]{1,2})', postcode_upper)
+        if m:
+            area = m.group(1)
+            if area in POSTCODE_COORDS:
+                return POSTCODE_COORDS[area]
         return (52.3555, -1.1743)
 
     @staticmethod
@@ -494,8 +657,11 @@ class AddressProcessor:
 
         scored.sort(key=lambda s: s[0])
 
-        # Pick from the top 3 closest facilities for natural variety
-        top_candidates = scored[:min(3, len(scored))]
+        # Only pick randomly among facilities genuinely close to the nearest one
+        # (within +15 km of the closest match) so regional postcodes stay in the right city
+        min_dist = scored[0][0]
+        nearby = [item for item in scored if item[0] <= min_dist + 15.0]
+        top_candidates = nearby[:min(3, len(nearby))]
         chosen_dist, chosen_wh = random.choice(top_candidates)
 
         print(f"✅ Selected nearby warehouse: {chosen_wh['name']} ({chosen_dist:.1f} km, {chosen_wh['postcode']})")
@@ -510,15 +676,9 @@ class AddressProcessor:
                 'city': warehouse['address'].split(',')[1].strip() if ',' in warehouse['address'] else 'London',
                 'postcode': warehouse['postcode']
             },
-            'DPD': {
-                'company_name': warehouse['name'],
+            'Evri': {
+                'name': warehouse['name'],
                 'address': warehouse['address'],
-                'postcode': warehouse['postcode']
-            },
-            'UPS': {
-                'company': warehouse['name'],
-                'address1': warehouse['address'],
-                'city': warehouse['address'].split(',')[-1].strip(),
                 'postcode': warehouse['postcode']
             }
         }
