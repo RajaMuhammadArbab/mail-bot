@@ -100,6 +100,77 @@ class LabelEditor:
         return dividers
 
     @staticmethod
+    def _find_enclosed_box(gray, pc_line, above_div, below_div):
+        """
+        If the postcode sits inside a bordered table/box (common on Evri labels),
+        detect its exact inner (x1, y1, x2, y2) boundaries so borders and adjacent
+        columns (e.g. '34 NRC / C2B Return') are never touched.
+        """
+        h, w = gray.shape
+        span_y1 = max(above_div, pc_line["y1"] - max(20, int(h * 0.06)))
+        span_y2 = min(below_div, pc_line["y2"] + max(10, int(h * 0.02)))
+        if span_y2 <= span_y1 + 5:
+            return None
+
+        band = gray[span_y1:span_y2, :]
+        col_dark = np.mean(band < 160, axis=0)
+
+        left_border = None
+        for x in range(pc_line["x1"] - 1, -1, -1):
+            if col_dark[x] > 0.80:
+                left_border = x
+                break
+
+        right_border = None
+        for x in range(pc_line["x2"] + 1, w):
+            if col_dark[x] > 0.80:
+                right_border = x
+                break
+
+        if left_border is None or right_border is None:
+            return None
+        if right_border - left_border < max(80, int(w * 0.25)):
+            return None
+
+        # Scan horizontally strictly between left_border and right_border for top/bottom box edges
+        inner_slice = gray[:, left_border + 2:right_border - 1]
+        if inner_slice.shape[1] < 20:
+            return None
+        row_dark = np.mean(inner_slice < 160, axis=1)
+
+        top_border = None
+        for y in range(pc_line["y1"] - 1, max(0, above_div - 5), -1):
+            if row_dark[y] > 0.75:
+                top_border = y
+                break
+
+        bottom_border = None
+        for y in range(pc_line["y2"] + 1, min(h, below_div + 5)):
+            if row_dark[y] > 0.75:
+                bottom_border = y
+                break
+
+        if top_border is None:
+            top_border = above_div
+        if bottom_border is None:
+            bottom_border = below_div
+
+        # Skip past multi-pixel line thickness on top/bottom/left/right
+        while left_border + 1 < right_border and col_dark[left_border + 1] > 0.80:
+            left_border += 1
+        while right_border - 1 > left_border and col_dark[right_border - 1] > 0.80:
+            right_border -= 1
+        while top_border + 1 < bottom_border and row_dark[top_border + 1] > 0.75:
+            top_border += 1
+        while bottom_border - 1 > top_border and row_dark[bottom_border - 1] > 0.75:
+            bottom_border -= 1
+
+        if (bottom_border - top_border) < 40 or (right_border - left_border) < 80:
+            return None
+
+        return left_border + 3, top_border + 3, right_border - 3, bottom_border - 3
+
+    @staticmethod
     def _find_evri_address_box(img):
         """Locate the delivery address block on an Evri label using OCR postcode anchoring."""
         h, w = img.shape[:2]
@@ -110,7 +181,7 @@ class LabelEditor:
         postcode_idx = None
         for idx, line in enumerate(lines):
             upper = line["text"].upper()
-            if any(kw in upper for kw in ("RETURN", "SENDER", "FROM:")):
+            if any(kw in upper for kw in ("RETURN", "SENDER", "FROM:")) and "C2B RETURN" not in upper:
                 continue
             for m in _UK_PC_RE.findall(upper):
                 if AddressProcessor.is_valid_uk_postcode(m):
@@ -134,6 +205,11 @@ class LabelEditor:
         # Find nearest enclosing horizontal dividers around the postcode line
         above_div = max([d for d in dividers if d < pc_line["y1"]], default=4)
         below_div = min([d for d in dividers if d > pc_line["y2"]], default=h - 4)
+
+        # First check if the postcode lives inside a bordered Destination box
+        enclosed = LabelEditor._find_enclosed_box(gray, pc_line, above_div, below_div)
+        if enclosed is not None:
+            return enclosed
 
         # Collect up to 5 contiguous address lines above the postcode
         block_lines = [pc_line]
@@ -160,8 +236,16 @@ class LabelEditor:
         y1 = max(above_div + 3, min(l["y1"] for l in block_lines) - pad_y)
         x2 = min(w - 6, max(l["x2"] for l in block_lines) + pad_x)
         y2 = min(below_div - 3, max(l["y2"] for l in block_lines) + pad_y)
-        # Ensure enough room to print replacement cleanly
-        x2 = max(x2, min(w - 6, x1 + int(w * 0.55)))
+
+        # Respect any right-hand OCR text column inside the same vertical band
+        right_limit = w - 6
+        for other in lines:
+            if other in block_lines:
+                continue
+            if other["y2"] > y1 and other["y1"] < y2 and other["x1"] > x2:
+                right_limit = min(right_limit, other["x1"] - 6)
+
+        x2 = min(right_limit, max(x2, x1 + int(w * 0.45)))
         y2 = max(y2, min(below_div - 3, y1 + int(h * 0.14)))
         return x1, y1, x2, y2
 
