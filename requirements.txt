@@ -9,7 +9,6 @@ numpy>=1.24.0
 pymupdf>=1.23.0
 pikepdf>=8.0.0
 asyncpg>=0.29.0
-paypalrestsdk>=1.13.1
 geopy>=2.4.0
 pytesseract>=0.3.10
 
