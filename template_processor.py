@@ -150,7 +150,24 @@ class RoyalMailTemplateProcessor:
 
         start_x = 38
         start_y = 848
+        max_w = max(200, w - start_x - 40)
+        wrapped_lines = []
         for line in lines:
+            words = line.split()
+            if not words:
+                continue
+            cur = words[0]
+            for word in words[1:]:
+                trial = f"{cur} {word}"
+                bbox = draw.textbbox((0, 0), trial, font=addr_font)
+                if (bbox[2] - bbox[0]) <= max_w:
+                    cur = trial
+                else:
+                    wrapped_lines.append(cur)
+                    cur = word
+            wrapped_lines.append(cur)
+
+        for line in wrapped_lines:
             draw.text((start_x, start_y), line, fill=(0, 0, 0), font=addr_font)
             start_y += 50  # exact step matching original template lines
 

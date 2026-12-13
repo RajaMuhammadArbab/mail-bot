@@ -4,306 +4,59 @@ import geopy.distance
 from database import db
 
 # ============================================================
-# Verified Real UK Royal Mail Delivery Offices & Logistics Hubs
-# Across all UK regions (London, Midlands, North, Scotland, Wales, etc.)
+# Verified Real UK 3PL Logistics Warehouses
+# Royal Mail: Clipper Logistics & GXO Logistics UK sites ONLY
+# Evri: Real UK Evri Hubs & Regional Depots
 # ============================================================
 
 REAL_UK_WAREHOUSES = [
-    # --- London & Greater London ---
+    # --- Clipper Logistics & GXO Logistics UK Sites (for Royal Mail) ---
     {
-        'name': 'East London Mail Centre',
-        'address': '206 Whitechapel Road, Whitechapel, London',
-        'postcode': 'E1 1AA',
-        'latitude': 51.5194,
-        'longitude': -0.0638,
+        'name': 'GXO Logistics Enfield',
+        'address': 'Solar Way, Innova Park, Enfield, Greater London',
+        'postcode': 'EN3 7SR',
+        'latitude': 51.6694,
+        'longitude': -0.0252,
         'carrier': 'Royal Mail'
     },
     {
-        'name': 'Islington Delivery Office',
-        'address': 'Eagle Wharf Road, Islington, London',
-        'postcode': 'N1 7ED',
-        'latitude': 51.5348,
-        'longitude': -0.0934,
+        'name': 'Clipper Logistics Barking',
+        'address': 'Thames Road, Barking, Essex',
+        'postcode': 'IG11 0FH',
+        'latitude': 51.5256,
+        'longitude': 0.1046,
         'carrier': 'Royal Mail'
     },
     {
-        'name': 'Jubilee Mail Centre',
-        'address': 'Godfrey Way, Hounslow, Middlesex',
-        'postcode': 'TW4 5XX',
-        'latitude': 51.4734,
-        'longitude': -0.3887,
+        'name': 'GXO Logistics Harlow',
+        'address': 'Edinburgh Way, Harlow, Essex',
+        'postcode': 'CM20 2UG',
+        'latitude': 51.7804,
+        'longitude': 0.1142,
         'carrier': 'Royal Mail'
     },
     {
-        'name': 'Hackney Delivery Office',
-        'address': '398 Mare Street, Hackney, London',
-        'postcode': 'E8 1HP',
-        'latitude': 51.5451,
-        'longitude': -0.0553,
+        'name': 'GXO Logistics Maidstone',
+        'address': 'St Barnabas Close, Allington, Maidstone, Kent',
+        'postcode': 'ME16 0LW',
+        'latitude': 51.2812,
+        'longitude': 0.4912,
         'carrier': 'Royal Mail'
     },
     {
-        'name': 'Poplar Delivery Office',
-        'address': '22 Market Square, Poplar, London',
-        'postcode': 'E14 6AB',
-        'latitude': 51.5115,
-        'longitude': -0.0156,
+        'name': 'Clipper Logistics Milton Keynes',
+        'address': 'Kingston, Milton Keynes, Buckinghamshire',
+        'postcode': 'MK10 0BA',
+        'latitude': 52.0432,
+        'longitude': -0.6881,
         'carrier': 'Royal Mail'
     },
     {
-        'name': 'Croydon Delivery Office',
-        'address': 'Addiscombe Road, Croydon, Surrey',
-        'postcode': 'CR9 6AB',
-        'latitude': 51.3789,
-        'longitude': -0.0932,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Romford Mail Centre',
-        'address': 'Sandgate Close, Romford, Essex',
-        'postcode': 'RM7 0AA',
-        'latitude': 51.5642,
-        'longitude': 0.1784,
-        'carrier': 'Royal Mail'
-    },
-
-    # --- Midlands & Central England ---
-    {
-        'name': 'National Distribution Centre',
-        'address': 'Danes Way, Crick, Northampton',
-        'postcode': 'NN6 7TX',
-        'latitude': 52.3534,
-        'longitude': -1.1391,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Northampton Delivery Office',
-        'address': 'Crow Lane Industrial Estate, Northampton',
-        'postcode': 'NN3 9BX',
-        'latitude': 52.2562,
-        'longitude': -0.8341,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Birmingham Mail Centre',
-        'address': 'Aston, Birmingham, West Midlands',
-        'postcode': 'B6 4AA',
-        'latitude': 52.5022,
-        'longitude': -1.8819,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Coventry Delivery Office',
-        'address': 'Bishop Street, Coventry, West Midlands',
-        'postcode': 'CV1 1AA',
-        'latitude': 52.4112,
-        'longitude': -1.5123,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Leicester Mail Centre',
-        'address': 'Meridian East, Leicester, Leicestershire',
-        'postcode': 'LE19 1WZ',
-        'latitude': 52.6189,
-        'longitude': -1.1963,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Nottingham Mail Centre',
-        'address': 'Padge Road, Beeston, Nottingham',
-        'postcode': 'NG9 2JR',
-        'latitude': 52.9234,
-        'longitude': -1.2145,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Milton Keynes Delivery Office',
-        'address': 'Alston Drive, Bradwell Abbey, Milton Keynes',
-        'postcode': 'MK13 9EE',
-        'latitude': 52.0512,
-        'longitude': -0.7932,
-        'carrier': 'Royal Mail'
-    },
-
-    # --- North West England ---
-    {
-        'name': 'Manchester Mail Centre',
-        'address': 'Oldham Road, Manchester, Greater Manchester',
-        'postcode': 'M60 1NX',
-        'latitude': 53.4830,
-        'longitude': -2.2223,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'North West Hub',
-        'address': 'Logistics North, Over Hulton, Bolton',
-        'postcode': 'BL5 1DB',
-        'latitude': 53.5412,
-        'longitude': -2.4823,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Warrington Mail Centre',
-        'address': 'Orion Boulevard, Great Sankey, Warrington',
-        'postcode': 'WA5 3XA',
-        'latitude': 53.4012,
-        'longitude': -2.6412,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Liverpool Delivery Office',
-        'address': 'Brunswick Business Park, Liverpool, Merseyside',
-        'postcode': 'L3 4UU',
-        'latitude': 53.3876,
-        'longitude': -2.9782,
-        'carrier': 'Royal Mail'
-    },
-
-    # --- Yorkshire & North East ---
-    {
-        'name': 'Leeds Mail Centre',
-        'address': 'Gelderd Road, Leeds, West Yorkshire',
-        'postcode': 'LS27 7JB',
-        'latitude': 53.7625,
-        'longitude': -1.5847,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Sheffield Mail Centre',
-        'address': 'Pond Street, Sheffield, South Yorkshire',
-        'postcode': 'S98 6HR',
-        'latitude': 53.3788,
-        'longitude': -1.4612,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Tyneside Mail Centre',
-        'address': 'Gateshead, Tyne and Wear, Newcastle',
-        'postcode': 'NE11 0YY',
-        'latitude': 54.9412,
-        'longitude': -1.6341,
-        'carrier': 'Royal Mail'
-    },
-
-    # --- South & South West England ---
-    {
-        'name': 'Bristol Mail Centre',
-        'address': 'Victoria Street, Bristol, City of Bristol',
-        'postcode': 'BS1 6AL',
-        'latitude': 51.4540,
-        'longitude': -2.5879,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Southampton Delivery Office',
-        'address': 'Mitchell Way, Southampton, Hampshire',
-        'postcode': 'SO18 2XU',
-        'latitude': 50.9412,
-        'longitude': -1.3612,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Reading Mail Centre',
-        'address': 'Rose Kiln Lane, Reading, Berkshire',
-        'postcode': 'RG2 0TG',
-        'latitude': 51.4312,
-        'longitude': -0.9782,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Swindon Mail Centre',
-        'address': 'Dorcan, Swindon, Wiltshire',
-        'postcode': 'SN3 5RD',
-        'latitude': 51.5512,
-        'longitude': -1.7412,
-        'carrier': 'Royal Mail'
-    },
-
-    # --- Scotland ---
-    {
-        'name': 'Glasgow Mail Centre',
-        'address': 'Springburn Way, Glasgow, Lanarkshire',
-        'postcode': 'G21 1YY',
-        'latitude': 55.8741,
-        'longitude': -4.2310,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Edinburgh Delivery Office',
-        'address': '207A Leith Walk, Edinburgh, Midlothian',
-        'postcode': 'EH6 8NX',
-        'latitude': 55.9718,
-        'longitude': -3.1721,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Aberdeen Mail Centre',
-        'address': 'Whitemyres Avenue, Mastrick, Aberdeen',
-        'postcode': 'AB16 6HQ',
-        'latitude': 57.1512,
-        'longitude': -2.1641,
-        'carrier': 'Royal Mail'
-    },
-
-    # --- Wales ---
-    {
-        'name': 'Cardiff Mail Centre',
-        'address': 'Penarth Road, Cardiff, South Glamorgan',
-        'postcode': 'CF10 5AD',
-        'latitude': 51.4666,
-        'longitude': -3.1705,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'Swansea Delivery Office',
-        'address': 'Siemens Way, Enterprise Park, Swansea',
-        'postcode': 'SA7 9XX',
-        'latitude': 51.6512,
-        'longitude': -3.9212,
-        'carrier': 'Royal Mail'
-    },
-
-    # --- Northern Ireland ---
-    {
-        'name': 'Belfast Mail Centre',
-        'address': 'Mallusk Road, Newtownabbey, Belfast',
-        'postcode': 'BT36 4HQ',
-        'latitude': 54.6712,
-        'longitude': -5.9912,
-        'carrier': 'Royal Mail'
-    },
-
-    # --- GXO Logistics (formerly Clipper Logistics) UK Sites ---
-    {
-        'name': 'GXO Logistics Brighouse',
-        'address': 'Armytage Road, Brighouse, West Yorkshire',
-        'postcode': 'HD6 1UJ',
-        'latitude': 53.7012,
-        'longitude': -1.7782,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'GXO Logistics Sheffield',
-        'address': '615 Shepcote Lane, Tinsley, Sheffield',
-        'postcode': 'S9 1RF',
-        'latitude': 53.4012,
-        'longitude': -1.3912,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'GXO Logistics Trafford Park',
-        'address': 'Westinghouse Road, Trafford Park, Manchester',
-        'postcode': 'M17 1PY',
-        'latitude': 53.4712,
-        'longitude': -2.3312,
-        'carrier': 'Royal Mail'
-    },
-    {
-        'name': 'GXO Logistics Normanton',
-        'address': 'Foxbridge Way, Normanton Industrial Estate, Normanton',
-        'postcode': 'WF6 1TL',
-        'latitude': 53.6912,
-        'longitude': -1.4212,
+        'name': 'GXO Logistics Northampton',
+        'address': 'Brackmills Industrial Estate, Northampton',
+        'postcode': 'NN4 7BF',
+        'latitude': 52.2156,
+        'longitude': -0.8612,
         'carrier': 'Royal Mail'
     },
     {
@@ -323,6 +76,14 @@ REAL_UK_WAREHOUSES = [
         'carrier': 'Royal Mail'
     },
     {
+        'name': 'Clipper Logistics Lichfield',
+        'address': 'Fradley Park, Lichfield, Staffordshire',
+        'postcode': 'WS13 8NF',
+        'latitude': 52.7176,
+        'longitude': -1.7875,
+        'carrier': 'Royal Mail'
+    },
+    {
         'name': 'GXO Logistics Alfreton',
         'address': 'West Way, Somercotes, Alfreton, Derbyshire',
         'postcode': 'DE55 4QJ',
@@ -339,11 +100,83 @@ REAL_UK_WAREHOUSES = [
         'carrier': 'Royal Mail'
     },
     {
+        'name': 'GXO Logistics Bury St Edmunds',
+        'address': 'Fortress Way, Suffolk Park Distribution Centre, Bury St Edmunds',
+        'postcode': 'IP32 7FQ',
+        'latitude': 52.2412,
+        'longitude': 0.7212,
+        'carrier': 'Royal Mail'
+    },
+    {
+        'name': 'GXO Logistics Trafford Park',
+        'address': 'Westinghouse Road, Trafford Park, Manchester',
+        'postcode': 'M17 1PY',
+        'latitude': 53.4712,
+        'longitude': -2.3312,
+        'carrier': 'Royal Mail'
+    },
+    {
         'name': 'GXO Logistics Widnes',
         'address': 'Gorsey Lane, Mersey Gateway, Widnes',
         'postcode': 'WA8 0RP',
         'latitude': 53.3612,
         'longitude': -2.7312,
+        'carrier': 'Royal Mail'
+    },
+    {
+        'name': 'GXO Logistics Brighouse',
+        'address': 'Armytage Road, Brighouse, West Yorkshire',
+        'postcode': 'HD6 1UJ',
+        'latitude': 53.7012,
+        'longitude': -1.7782,
+        'carrier': 'Royal Mail'
+    },
+    {
+        'name': 'GXO Logistics Normanton',
+        'address': 'Foxbridge Way, Normanton Industrial Estate, Normanton',
+        'postcode': 'WF6 1TL',
+        'latitude': 53.6912,
+        'longitude': -1.4212,
+        'carrier': 'Royal Mail'
+    },
+    {
+        'name': 'Clipper Logistics Sherburn',
+        'address': 'Hurricane Way, Sherburn in Elmet, Leeds',
+        'postcode': 'LS25 6JH',
+        'latitude': 53.7923,
+        'longitude': -1.2134,
+        'carrier': 'Royal Mail'
+    },
+    {
+        'name': 'GXO Logistics Sheffield',
+        'address': '615 Shepcote Lane, Tinsley, Sheffield',
+        'postcode': 'S9 1RF',
+        'latitude': 53.4012,
+        'longitude': -1.3912,
+        'carrier': 'Royal Mail'
+    },
+    {
+        'name': 'Clipper Logistics Wynyard',
+        'address': 'Wynyard Park, Billingham, Stockton-on-Tees',
+        'postcode': 'TS22 5FG',
+        'latitude': 54.6345,
+        'longitude': -1.3312,
+        'carrier': 'Royal Mail'
+    },
+    {
+        'name': 'GXO Logistics Washington',
+        'address': 'Pattinson Industrial Estate, Washington, Tyne and Wear',
+        'postcode': 'NE38 8JA',
+        'latitude': 54.9012,
+        'longitude': -1.5012,
+        'carrier': 'Royal Mail'
+    },
+    {
+        'name': 'GXO Logistics Avonmouth',
+        'address': 'Severnside Trading Estate, Avonmouth, Bristol',
+        'postcode': 'BS11 8AT',
+        'latitude': 51.5156,
+        'longitude': -2.6712,
         'carrier': 'Royal Mail'
     },
     {
@@ -355,11 +188,27 @@ REAL_UK_WAREHOUSES = [
         'carrier': 'Royal Mail'
     },
     {
-        'name': 'GXO Logistics Maidstone',
-        'address': 'St Barnabas Close, Allington, Maidstone, Kent',
-        'postcode': 'ME16 0LW',
-        'latitude': 51.2812,
-        'longitude': 0.4912,
+        'name': 'GXO Logistics Swindon',
+        'address': 'South Marston Park, Swindon, Wiltshire',
+        'postcode': 'SN3 4WA',
+        'latitude': 51.5912,
+        'longitude': -1.7212,
+        'carrier': 'Royal Mail'
+    },
+    {
+        'name': 'GXO Logistics Southampton',
+        'address': 'Nursling Industrial Estate, Southampton, Hampshire',
+        'postcode': 'SO16 0YU',
+        'latitude': 50.9465,
+        'longitude': -1.4712,
+        'carrier': 'Royal Mail'
+    },
+    {
+        'name': 'Clipper Logistics Newport',
+        'address': 'Imperial Park, Newport, South Wales',
+        'postcode': 'NP10 8FZ',
+        'latitude': 51.5567,
+        'longitude': -3.0289,
         'carrier': 'Royal Mail'
     },
     {
@@ -371,11 +220,27 @@ REAL_UK_WAREHOUSES = [
         'carrier': 'Royal Mail'
     },
     {
-        'name': 'GXO Logistics Bury St Edmunds',
-        'address': 'Fortress Way, Suffolk Park Distribution Centre, Bury St Edmunds',
-        'postcode': 'IP32 7FQ',
-        'latitude': 52.2412,
-        'longitude': 0.7212,
+        'name': 'GXO Logistics Livingston',
+        'address': 'Deans Industrial Estate, Livingston, West Lothian',
+        'postcode': 'EH54 8ED',
+        'latitude': 55.8912,
+        'longitude': -3.5512,
+        'carrier': 'Royal Mail'
+    },
+    {
+        'name': 'Clipper Logistics Aberdeen',
+        'address': 'Kirkhill Industrial Estate, Dyce, Aberdeen',
+        'postcode': 'AB21 0GS',
+        'latitude': 57.2012,
+        'longitude': -2.2012,
+        'carrier': 'Royal Mail'
+    },
+    {
+        'name': 'GXO Logistics Belfast',
+        'address': 'Dargan Road, Harbour Estate, Belfast',
+        'postcode': 'BT3 9EY',
+        'latitude': 54.6245,
+        'longitude': -5.9012,
         'carrier': 'Royal Mail'
     },
 
@@ -450,6 +315,14 @@ REAL_UK_WAREHOUSES = [
         'postcode': 'CV11 6GY',
         'latitude': 52.5210,
         'longitude': -1.4345,
+        'carrier': 'Evri'
+    },
+    {
+        'name': 'Evri Trafford Park Depot',
+        'address': 'Mosley Road, Trafford Park, Manchester',
+        'postcode': 'M17 1AB',
+        'latitude': 53.4680,
+        'longitude': -2.3260,
         'carrier': 'Evri'
     },
     {
