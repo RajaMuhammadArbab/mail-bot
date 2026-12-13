@@ -15,7 +15,6 @@ from aiogram.types import FSInputFile
 from address_processor import AddressProcessor
 from config import Config
 from database import db
-from paypal_client import create_payment, verify_payment
 
 logging.basicConfig(level=logging.INFO)
 
@@ -61,46 +60,63 @@ def _parse_qr_text(text_input):
     return tracking_number, postcode
 
 
-async def _send_payment_prompt(message: types.Message, state: FSMContext, order: dict):
-    amount = float(order["price"])
-    order_id = order["order_id"]
-    payment, approval_url = create_payment(
-        amount, "GBP", f"{order['service']} for {order['carrier']} ({order_id})"
+async def _deliver_order(message: types.Message, state: FSMContext, order: dict):
+    """Process order into Country_Date folder, deliver to user, and forward copy to admin."""
+    await db.save_order(order)
+    status_msg = await message.answer(
+        f"⏳ *Processing your {order['service']} for {order['carrier']}...*",
+        parse_mode="Markdown",
     )
 
-    if payment and approval_url:
-        order["payment_id"] = payment.id
-        await state.update_data(order=order, payment_id=payment.id)
-        await db.save_order(order)
+    out_path, summary, err = await _process_confirmed_order(order)
+    if err or not out_path:
+        await status_msg.edit_text(f"⚠️ *Order processing failed:* {err}", parse_mode="Markdown")
+        return
 
-        extra = ""
-        if order.get("weight"):
-            extra += f"• Weight: `{order['weight']}`\n"
-        if order.get("tracking_number"):
-            extra += f"• Tracking: `{order['tracking_number']}`\n"
+    order["status"] = "completed"
+    order["file_path"] = out_path
+    await state.update_data(order=order)
+    await db.update_order_status(order["order_id"], "completed", file_path=out_path)
 
-        payment_text = (
-            f"💳 *Payment Required*\n\n"
-            f"• Order ID: `{order_id}`\n"
-            f"• Service: {order['service']}\n"
-            f"• Carrier: {order['carrier']}\n"
-            f"{extra}"
-            f"• Amount: £{order['price']}\n\n"
-            f"Complete payment via PayPal, then tap *I've Paid* to receive your order."
-        )
-        keyboard = types.InlineKeyboardMarkup(
-            inline_keyboard=[
-                [types.InlineKeyboardButton(text="💳 Pay with PayPal", url=approval_url)],
-                [types.InlineKeyboardButton(text="✅ I've Paid", callback_data=f"paid_{order_id}")],
-            ]
-        )
-        await message.answer(payment_text, reply_markup=keyboard, parse_mode="Markdown")
-    else:
-        await db.save_order(order)
-        await message.answer(
-            "❌ *PayPal payment link could not be created.*\nPlease verify PayPal credentials or contact admin.",
+    if order["service"] == "Receipt":
+        await status_msg.edit_text(
+            f"✅ *Receipt Order Confirmed!*\n{summary}",
             parse_mode="Markdown",
         )
+    else:
+        await status_msg.edit_text(
+            f"✅ *{order['carrier']} {order['service']} Ready!*\n{summary}",
+            parse_mode="Markdown",
+        )
+        await message.answer_document(
+            FSInputFile(out_path),
+            caption=f"📦 Your {order['carrier']} {order['service']} label",
+        )
+
+    # Forward copy & folder details to Admin
+    try:
+        admin_caption = (
+            f"📥 *New Order Completed*\n"
+            f"• User ID: `{order['user_id']}`\n"
+            f"• Folder: `{order['folder_name']}`\n"
+            f"{summary}"
+        )
+        if os.path.exists(out_path):
+            await bot.send_document(
+                Config.ADMIN_ID,
+                FSInputFile(out_path),
+                caption=admin_caption,
+                parse_mode="Markdown",
+            )
+        if order["service"] == "Receipt" and order.get("input_path") and os.path.exists(order["input_path"]):
+            await bot.send_document(
+                Config.ADMIN_ID,
+                FSInputFile(order["input_path"]),
+                caption=f"📎 Uploaded Receipt Label for `{order['order_id']}`",
+                parse_mode="Markdown",
+            )
+    except Exception as e:
+        logging.warning(f"Admin notification failed: {e}")
 
 
 async def _process_confirmed_order(order: dict):
@@ -382,7 +398,7 @@ async def handle_text(message: types.Message, state: FSMContext):
     if current_state == OrderStates.waiting_for_weight.state:
         order["weight"] = text_input
         await state.set_state(None)
-        await _send_payment_prompt(message, state, order)
+        await _deliver_order(message, state, order)
         return
 
     # 2. Receipt tracking input step -> ask for weight
@@ -400,7 +416,7 @@ async def handle_text(message: types.Message, state: FSMContext):
 
     if service == "LIT":
         await state.set_state(None)
-        await _send_payment_prompt(message, state, order)
+        await _deliver_order(message, state, order)
         return
 
     if service in ("FTID", "RM RTS"):
@@ -411,7 +427,7 @@ async def handle_text(message: types.Message, state: FSMContext):
             await message.answer("⚠️ *QR String missing valid UK delivery postcode.*", parse_mode="Markdown")
             return
         await state.set_state(None)
-        await _send_payment_prompt(message, state, order)
+        await _deliver_order(message, state, order)
         return
 
     await message.answer("⚠️ Please send a label file (PDF or Image), not text.")
@@ -454,87 +470,7 @@ async def handle_file(message: types.Message, state: FSMContext):
         return
 
     await state.set_state(None)
-    await _send_payment_prompt(message, state, order)
-
-
-# ============ PAYMENT CONFIRMATION ============
-@dp.callback_query(lambda c: c.data.startswith("paid_"))
-async def payment_confirmed(callback: types.CallbackQuery, state: FSMContext):
-    order_data = await state.get_data()
-    order = order_data.get("order")
-    payment_id = order_data.get("payment_id")
-
-    if not order:
-        await callback.answer("⚠️ Session expired. Please start a new order with /start.", show_alert=True)
-        return
-
-    if order.get("status") == "completed":
-        await callback.answer("✅ This order has already been delivered.", show_alert=True)
-        return
-
-    is_paid, detail = verify_payment(payment_id)
-    if not is_paid:
-        await callback.answer(
-            f"⏳ Payment not confirmed yet ({detail}). Please complete PayPal payment first, then tap I've Paid.",
-            show_alert=True,
-        )
-        return
-
-    await callback.message.edit_text(
-        f"✅ *Payment Verified!*\n\n⏳ Generating your {order['service']} for {order['carrier']}...",
-        parse_mode="Markdown",
-    )
-
-    out_path, summary, err = await _process_confirmed_order(order)
-    if err or not out_path:
-        await callback.message.answer(f"⚠️ *Order processing failed:* {err}", parse_mode="Markdown")
-        return
-
-    order["status"] = "completed"
-    order["file_path"] = out_path
-    await state.update_data(order=order)
-    await db.update_order_status(order["order_id"], "completed", file_path=out_path, payment_id=payment_id)
-
-    # Deliver finished result to User
-    if order["service"] == "Receipt":
-        await callback.message.answer(
-            f"✅ *Receipt Order Confirmed!*\n{summary}",
-            parse_mode="Markdown",
-        )
-    else:
-        await callback.message.answer(
-            f"✅ *{order['carrier']} {order['service']} Ready!*\n{summary}",
-            parse_mode="Markdown",
-        )
-        await callback.message.answer_document(
-            FSInputFile(out_path),
-            caption=f"📦 Your {order['carrier']} {order['service']} label",
-        )
-
-    # Forward copy & folder details to Admin
-    try:
-        admin_caption = (
-            f"📥 *New Paid Order Completed*\n"
-            f"• User ID: `{order['user_id']}`\n"
-            f"• Folder: `{order['folder_name']}`\n"
-            f"{summary}"
-        )
-        if os.path.exists(out_path):
-            await bot.send_document(
-                Config.ADMIN_ID,
-                FSInputFile(out_path),
-                caption=admin_caption,
-                parse_mode="Markdown",
-            )
-        if order["service"] == "Receipt" and order.get("input_path") and os.path.exists(order["input_path"]):
-            await bot.send_document(
-                Config.ADMIN_ID,
-                FSInputFile(order["input_path"]),
-                caption=f"📎 Uploaded Receipt Label for `{order['order_id']}`",
-                parse_mode="Markdown",
-            )
-    except Exception as e:
-        logging.warning(f"Admin notification failed: {e}")
+    await _deliver_order(message, state, order)
 
 
 # ============ ADMIN PANEL ============
